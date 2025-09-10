@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Asistencia: Escáner QR</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .app-container {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: #f3f4f6;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <div class="app-container p-4 w-full">
+        <div class="bg-white rounded-3xl shadow-xl max-w-lg w-full p-8 space-y-6 text-center transform transition-transform duration-300">
+            <h1 class="text-3xl font-bold text-gray-800">Escáner de Asistencia</h1>
+            <p class="text-gray-600">Apunte la cámara al código QR de los padres.</p>
+
+            <div id="reader" class="w-full flex justify-center border-2 border-gray-200 rounded-2xl overflow-hidden"></div>
+            
+            <div id="status-message" class="mt-4 p-3 rounded-xl bg-blue-100 text-blue-700 hidden text-center">
+                Escáner iniciado.
+            </div>
+
+            <div class="mt-8 overflow-x-auto">
+                <h2 class="text-xl font-semibold text-gray-800 mb-4">Asistentes Registrados</h2>
+                <table class="min-w-full bg-white rounded-xl shadow-lg">
+                    <thead>
+                        <tr class="bg-gray-200 text-gray-600 uppercase text-sm leading-normal">
+                            <th class="py-3 px-6 text-left">DNI</th>
+                            <th class="py-3 px-6 text-left">Nombre Completo</th>
+                            <th class="py-3 px-6 text-left">Grado y Sección</th>
+                            <th class="py-3 px-6 text-left">Hora</th>
+                        </tr>
+                    </thead>
+                    <tbody id="attendance-list" class="text-gray-600 text-sm font-light">
+                        </tbody>
+                </table>
+            </div>
+
+            <div class="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4 mt-6">
+                <button id="export-btn" class="w-full py-3 px-6 bg-green-600 text-white font-semibold rounded-xl hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-colors duration-300 shadow-lg">
+                    Exportar a Excel (CSV)
+                </button>
+                <button id="delete-btn" class="w-full py-3 px-6 bg-red-600 text-white font-semibold rounded-xl hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors duration-300 shadow-lg">
+                    Eliminar Registros
+                </button>
+            </div>
+            
+        </div>
+    </div>
+
+    <script>
+        // Array para almacenar los registros de asistencia
+        let attendanceRecords = [];
+
+        /**
+         * Muestra un mensaje en una caja de diálogo personalizada.
+         * @param {string} message - El mensaje a mostrar.
+         * @param {string} type - El tipo de mensaje ('success', 'error', 'info').
+         */
+        function showMessage(message, type = 'info') {
+            const messageBox = document.getElementById('status-message');
+            messageBox.textContent = message;
+            let bgColor, textColor;
+            switch(type) {
+                case 'success':
+                    bgColor = 'bg-green-100';
+                    textColor = 'text-green-700';
+                    break;
+                case 'error':
+                    bgColor = 'bg-red-100';
+                    textColor = 'text-red-700';
+                    break;
+                default:
+                    bgColor = 'bg-blue-100';
+                    textColor = 'text-blue-700';
+            }
+            messageBox.className = `mt-4 p-3 rounded-xl transition-all duration-300 text-center ${bgColor} ${textColor}`;
+            messageBox.style.display = 'block';
+            setTimeout(() => {
+                messageBox.style.display = 'none';
+            }, 3000); // Ocultar el mensaje después de 3 segundos
+        }
+        
+        /**
+         * Carga los datos de asistencia del almacenamiento local.
+         */
+        function loadAttendanceRecords() {
+            const storedRecords = localStorage.getItem('attendanceRecords');
+            if (storedRecords) {
+                attendanceRecords = JSON.parse(storedRecords);
+                // Renderiza los registros existentes en la tabla
+                attendanceRecords.forEach(record => updateAttendanceList(record, false));
+            }
+        }
+
+        /**
+         * Inicia el escáner de QR.
+         */
+        function startScanner() {
+            const html5QrCode = new Html5Qrcode("reader");
+
+            const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+            
+            html5QrCode.start({ facingMode: "environment" }, config, (decodedText) => {
+                html5QrCode.stop().then(() => {
+                    try {
+                        const qrData = JSON.parse(decodedText);
+                        const now = new Date();
+                        const record = {
+                            dni: qrData.dni,
+                            nombre: qrData.nombre,
+                            apellidoPaterno: qrData.apellidoPaterno,
+                            apellidoMaterno: qrData.apellidoMaterno,
+                            grado: qrData.grado,
+                            seccion: qrData.seccion,
+                            fecha: now.toLocaleDateString('es-PE'), // Formato de fecha local
+                            hora: now.toLocaleTimeString('es-PE')   // Formato de hora local
+                        };
+                        
+                        if (!attendanceRecords.some(r => r.dni === record.dni)) {
+                            attendanceRecords.push(record);
+                            localStorage.setItem('attendanceRecords', JSON.stringify(attendanceRecords));
+                            updateAttendanceList(record);
+                            showMessage("¡Registro guardado correctamente!", 'success');
+                        } else {
+                            showMessage("Este DNI ya ha sido registrado.", "error");
+                        }
+
+                    } catch (e) {
+                        showMessage("Error al procesar el código QR. Formato inválido.", 'error');
+                        console.error("Error parsing QR data:", e);
+                    }
+                    setTimeout(startScanner, 2000); 
+
+                }).catch(err => {
+                    console.error("Failed to stop scanner: ", err);
+                });
+            }, (errorMessage) => {
+                console.warn(`QR Code no detectado: ${errorMessage}`);
+            }).catch(err => {
+                const userErrorMessage = `Error al iniciar la cámara. Asegúrate de dar permiso y que la página se ejecute en un entorno seguro (HTTPS).`;
+                showMessage(userErrorMessage, 'error');
+                console.error(`Error al iniciar la cámara: ${err}.`);
+            });
+
+            showMessage("Escáner iniciado. Apunte la cámara al código QR.", 'info');
+        }
+
+        /**
+         * Actualiza la tabla con el nuevo registro de asistencia.
+         */
+        function updateAttendanceList(record, prepend = true) {
+            const tableBody = document.getElementById('attendance-list');
+            const newRow = document.createElement('tr');
+            newRow.className = "border-b border-gray-200 hover:bg-gray-100";
+            newRow.innerHTML = `
+                <td class="py-3 px-6 text-left whitespace-nowrap">${record.dni}</td>
+                <td class="py-3 px-6 text-left">${record.nombre} ${record.apellidoPaterno} ${record.apellidoMaterno}</td>
+                <td class="py-3 px-6 text-left">${record.grado} - ${record.seccion}</td>
+                <td class="py-3 px-6 text-left">${record.hora}</td>
+            `;
+            if (prepend) {
+                tableBody.prepend(newRow);
+            } else {
+                tableBody.appendChild(newRow);
+            }
+        }
+
+        /**
+         * Elimina todos los registros de asistencia.
+         */
+        function deleteAllRecords() {
+            const confirmed = window.confirm("¿Estás seguro de que quieres eliminar todos los registros de asistencia? Esta acción no se puede deshacer.");
+            if (confirmed) {
+                attendanceRecords = [];
+                localStorage.removeItem('attendanceRecords');
+                document.getElementById('attendance-list').innerHTML = '';
+                showMessage("¡Todos los registros han sido eliminados correctamente!", 'success');
+            }
+        }
+
+        /**
+         * Convierte los datos a formato CSV y los descarga.
+         */
+        function exportToCSV() {
+            if (attendanceRecords.length === 0) {
+                showMessage("No hay datos para exportar.", "error");
+                return;
+            }
+
+            // --- INICIO DE LA CORRECCIÓN ---
+
+            // 1. Define los encabezados correctos (8 columnas)
+            const header = ["DNI", "Nombre", "Apellido Paterno", "Apellido Materno", "Grado", "Seccion", "Fecha", "Hora"];
+            
+            const csvRows = attendanceRecords.map(r => {
+                // 2. Crea una fila con 8 datos, uno para cada encabezado
+                const row = [
+                    r.dni,
+                    r.nombre,
+                    r.apellidoPaterno,
+                    r.apellidoMaterno,
+                    r.grado,
+                    r.seccion,
+                    r.fecha,
+                    r.hora
+                ];
+                // 3. Escapa las comas dentro de los datos y une la fila
+                return row.map(value => `"${String(value || '').replace(/"/g, '""')}"`).join(',');
+            });
+            
+            // 4. Une los encabezados y las filas
+            const csv = [header.join(','), ...csvRows].join("\n");
+
+            // --- FIN DE LA CORRECCIÓN ---
+
+            const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' }); // Añadir BOM para compatibilidad con Excel
+            const link = document.createElement("a");
+            const url = URL.createObjectURL(blob);
+            link.setAttribute("href", url);
+            link.setAttribute("download", `asistencia_${new Date().toISOString().split('T')[0]}.csv`);
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            
+            setTimeout(() => {
+                document.body.removeChild(link);
+            }, 100);
+
+            showMessage("¡Datos exportados con éxito a CSV!", "success");
+        }
+        
+        // Cargar los registros guardados y luego iniciar el escáner
+        window.onload = () => {
+            loadAttendanceRecords();
+            startScanner();
+        };
+        
+        // Asigna el evento click al botón de exportar
+        document.getElementById('export-btn').addEventListener('click', exportToCSV);
+        // Asigna el evento click al nuevo botón de eliminar
+        document.getElementById('delete-btn').addEventListener('click', deleteAllRecords);
+    </script>
+</body>
+</html>
